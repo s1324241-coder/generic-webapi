@@ -243,6 +243,14 @@
     .result-stat { padding: 13px; border: 1px solid #f0d8ac; border-radius: 13px; background: #fff6e4; }
     .result-stat span { display: block; color: var(--muted); font-size: 12px; font-weight: 700; }
     .result-stat strong { display: block; margin-top: 4px; color: var(--deep-red); font-size: 21px; }
+    .result-breakdown { max-width: 570px; margin: 0 auto 20px; text-align: left; }
+    .result-breakdown h3 { margin: 0 0 9px; color: var(--deep-red); font-size: 16px; }
+    .result-breakdown-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+    .result-breakdown-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #f0d8ac; border-radius: 11px; background: #fffaf0; }
+    .result-breakdown-name { min-width: 0; overflow-wrap: anywhere; font-weight: 800; }
+    .result-breakdown-calculation { color: var(--muted); font-size: 12px; text-align: right; white-space: nowrap; }
+    .result-breakdown-subtotal { display: block; margin-top: 2px; color: var(--deep-red); font-size: 15px; font-weight: 900; }
+    .result-breakdown-empty { margin: 0; padding: 12px; border-radius: 11px; color: var(--muted); background: #fff6e4; font-size: 13px; }
     .result-message { min-height: 1.5em; color: var(--muted); }
 
     .confetti-piece { position: fixed; z-index: 100; top: -14px; left: var(--x); width: var(--w); height: calc(var(--w) * 1.45); border-radius: 2px; pointer-events: none; background: var(--color); animation: confetti-fall var(--duration) cubic-bezier(.2,.65,.4,1) var(--delay) forwards; }
@@ -400,6 +408,10 @@
             <div class="result-stat"><span>金額の誤差</span><strong id="resultDifference">0円</strong></div>
             <div class="result-stat"><span>所要時間</span><strong id="resultDuration">0秒</strong></div>
           </div>
+          <section class="result-breakdown" aria-labelledby="resultBreakdownTitle">
+            <h3 id="resultBreakdownTitle">具材の内訳</h3>
+            <ul id="resultBreakdown" class="result-breakdown-list"></ul>
+          </section>
           <p id="resultMessage" class="result-message"></p>
           <div class="button-row" style="justify-content:center">
             <button id="retryButton" class="primary-button" type="button">🔁 もう一度チャレンジ</button>
@@ -469,6 +481,7 @@
       resultTotal: document.getElementById('resultTotal'),
       resultDifference: document.getElementById('resultDifference'),
       resultDuration: document.getElementById('resultDuration'),
+      resultBreakdown: document.getElementById('resultBreakdown'),
       resultMessage: document.getElementById('resultMessage'),
       retryButton: document.getElementById('retryButton'),
     };
@@ -753,6 +766,40 @@
       renderSelections();
     }
 
+    function renderResultBreakdown() {
+      const counts = new Map();
+      selectedIngredientIndexes.forEach((index) => counts.set(index, (counts.get(index) || 0) + 1));
+      elements.resultBreakdown.replaceChildren();
+
+      if (counts.size === 0) {
+        const empty = document.createElement('li');
+        empty.className = 'result-breakdown-empty';
+        empty.textContent = '具材は選ばれていません。';
+        elements.resultBreakdown.appendChild(empty);
+        return;
+      }
+
+      ingredientData.forEach((item, index) => {
+        const count = counts.get(index);
+        if (!count) return;
+
+        const row = document.createElement('li');
+        row.className = 'result-breakdown-row';
+        const name = document.createElement('span');
+        name.className = 'result-breakdown-name';
+        name.textContent = `${item.emoji} ${item.name}`;
+        const calculation = document.createElement('span');
+        calculation.className = 'result-breakdown-calculation';
+        calculation.append(`${item.price.toLocaleString('ja-JP')}円 × ${count}個`);
+        const subtotal = document.createElement('strong');
+        subtotal.className = 'result-breakdown-subtotal';
+        subtotal.textContent = `${(item.price * count).toLocaleString('ja-JP')}円`;
+        calculation.appendChild(subtotal);
+        row.append(name, calculation);
+        elements.resultBreakdown.appendChild(row);
+      });
+    }
+
     function updateTimer() {
       if (!gameActive) return;
       const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
@@ -770,16 +817,17 @@
       const elapsedSeconds = Math.min(timeLimit, Math.floor((Date.now() - startedAt) / 1000));
       const difference = Math.abs(targetPrice - totalPrice);
       renderSelections();
+      renderResultBreakdown();
 
       elements.resultTarget.textContent = `${targetPrice.toLocaleString('ja-JP')}円`;
       elements.resultTotal.textContent = `${totalPrice.toLocaleString('ja-JP')}円`;
       elements.resultDifference.textContent = `${difference.toLocaleString('ja-JP')}円`;
       elements.resultDuration.textContent = `${elapsedSeconds}秒`;
-      elements.resultHeading.textContent = reason === 'timeout' ? '時間切れ！' : 'チャレンジ終了！';
+      elements.resultHeading.textContent = difference === 0 ? '成功！' : '失敗！';
       elements.perfectMessage.hidden = difference !== 0;
       elements.resultMessage.textContent = difference === 0
         ? `${currentPlayer}さん、目標金額ぴったり！お見事！`
-        : `${currentPlayer}さんの記録を${currentDifficulty}ランキングに登録しました。`;
+        : `${reason === 'timeout' ? '時間切れ！' : ''}${currentPlayer}さんの記録を${currentDifficulty}ランキングに登録しました。`;
 
       addRankingRecord({
         nickname: currentPlayer,
