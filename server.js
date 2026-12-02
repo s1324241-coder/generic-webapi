@@ -59,6 +59,18 @@ app.post('/api/', async (req, res) => {
 
         // prompt.md のテンプレート変数 ${key} をリクエストの値で置換する
         const isMalatangRequest = ["初級", "中級", "上級"].includes(variables.difficulty);
+        let requestedTargetPrice = null;
+        if (isMalatangRequest) {
+            if (variables.targetPrice !== undefined && variables.targetPrice !== '') {
+                requestedTargetPrice = Number(variables.targetPrice);
+                if (!Number.isInteger(requestedTargetPrice) || requestedTargetPrice < 800 || requestedTargetPrice > 2000) {
+                    return res.status(400).json({ error: 'targetPrice must be an integer between 800 and 2000' });
+                }
+                variables.targetPrice = JSON.stringify(requestedTargetPrice);
+            } else {
+                variables.targetPrice = JSON.stringify('指定なし');
+            }
+        }
         const selectedPrompt = isMalatangRequest
             ? fs.readFileSync('prompt-malatang.md', 'utf8')
             : promptTemplate;
@@ -66,9 +78,9 @@ app.post('/api/', async (req, res) => {
 
         let result;
         if (PROVIDER === 'openai') {
-            result = await callOpenAI(finalPrompt, isMalatangRequest);
+            result = await callOpenAI(finalPrompt, isMalatangRequest, requestedTargetPrice);
         } else if (PROVIDER === 'gemini') {
-            result = await callGemini(finalPrompt, isMalatangRequest);
+            result = await callGemini(finalPrompt, isMalatangRequest, requestedTargetPrice);
         } else {
             return res.status(400).json({ error: 'Invalid provider configuration' });
         }
@@ -94,7 +106,7 @@ function fillTemplate(template, variables) {
     });
 }
 
-async function callOpenAI(prompt, preserveObject = false) {
+async function callOpenAI(prompt, preserveObject = false, requestedTargetPrice = null) {
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) {
         throw new Error('OPENAI_API_KEY environment variable is not set');
@@ -123,10 +135,10 @@ async function callOpenAI(prompt, preserveObject = false) {
 
     const data = await response.json();
     const responseText = data.choices[0].message.content;
-    return preserveObject ? parseGeneratedObject(responseText) : extractArray(responseText);
+    return preserveObject ? parseGeneratedObject(responseText, requestedTargetPrice) : extractArray(responseText);
 }
 
-async function callGemini(prompt, preserveObject = false) {
+async function callGemini(prompt, preserveObject = false, requestedTargetPrice = null) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
         throw new Error('GEMINI_API_KEY environment variable is not set');
@@ -158,11 +170,11 @@ async function callGemini(prompt, preserveObject = false) {
 
     const data = await response.json();
     const responseText = data.candidates[0].content.parts[0].text;
-    return preserveObject ? parseGeneratedObject(responseText) : extractArray(responseText);
+    return preserveObject ? parseGeneratedObject(responseText, requestedTargetPrice) : extractArray(responseText);
 }
 
 // 麻辣湯では目標金額などを含むオブジェクト全体をクライアントへ渡す。
-function parseGeneratedObject(responseText) {
+function parseGeneratedObject(responseText, requestedTargetPrice = null) {
     let parsedData;
     try {
         parsedData = JSON.parse(responseText);
@@ -174,11 +186,11 @@ function parseGeneratedObject(responseText) {
         throw new Error('The LLM response must be an object with an ingredients array.');
     }
 
-    return ensureReachableTarget(parsedData);
+    return ensureReachableTarget(parsedData, requestedTargetPrice);
 }
 
-// AIの目標金額が具材価格で作れない場合だけ、800〜2000円で最も近い到達可能額に補正する。
-function ensureReachableTarget(data) {
+// 指定金額は必ず維持し、未指定時は到達可能な目標額に補正する。
+function ensureReachableTarget(data, requestedTargetPrice = null) {
     const prices = data.ingredients
         .map((item) => Number(item.price))
         .filter((price) => Number.isInteger(price) && price > 0);
@@ -187,9 +199,11 @@ function ensureReachableTarget(data) {
     }
 
     const originalTarget = Number(data.targetPrice);
-    const target = Number.isInteger(originalTarget) && originalTarget >= 800 && originalTarget <= 2000
-        ? originalTarget
-        : 1400;
+    const target = requestedTargetPrice ?? (
+        Number.isInteger(originalTarget) && originalTarget >= 800 && originalTarget <= 2000
+            ? originalTarget
+            : 1400
+    );
     const reachable = new Set([0]);
 
     // 同じ具材を複数回追加できるため、無制限ナップサックで到達額を調べる。
@@ -200,6 +214,18 @@ function ensureReachableTarget(data) {
     }
 
     if (reachable.has(target)) {
+        data.targetPrice = target;
+        return data;
+    }
+
+    if (requestedTargetPrice !== null) {
+        // 指定金額が作れない場合は具材価格を調整し、指定額を必ず作れるようにする。
+        const itemCount = Math.ceil(target / 300);
+        const basePrice = Math.floor(target / itemCount);
+        const remainder = target % itemCount;
+        data.ingredients.slice(0, itemCount).forEach((item, index) => {
+            item.price = basePrice + (index < remainder ? 1 : 0);
+        });
         data.targetPrice = target;
         return data;
     }
